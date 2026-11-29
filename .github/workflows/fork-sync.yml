@@ -1,0 +1,58 @@
+# Automatic fork sync: merge speedyapply/JobSpy main into this fork nightly.
+# Policy: auto-merge when clean; FAIL visibly on conflict (Actions tab) so a
+# human reviews — never force-push over divergent work.
+name: Sync fork from upstream
+on:
+  schedule:
+    - cron: '0 4 * * *'     # 04:00 UTC daily
+  workflow_dispatch: {}      # manual "Run workflow" button
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Add upstream
+        run: |
+          git remote add upstream https://github.com/speedyapply/JobSpy.git || true
+          git fetch upstream main
+
+      - name: Merge upstream/main
+        run: |
+          if git merge --no-edit upstream/main --ff-only 2>/dev/null; then
+            echo "fast-forwarded to upstream"
+          elif git merge --no-edit upstream/main; then
+            echo "merged (possibly with our custom commits)"
+          else
+            echo "::error::merge conflict with upstream/main — resolve manually, then push"
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Push
+        if: env.conflict != 'true'
+        run: git push origin main
+
+      - name: Open conflict issue
+        if: env.conflict == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.search.issuesAndPullRequests({
+              q: 'repo:' + context.repo.owner + '/' + context.repo.repo + ' in:title "upstream sync conflict" state:open'
+            });
+            if (data.total_count === 0) {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: 'upstream sync conflict — needs manual merge',
+                body: 'speedyapply/JobSpy main could not be merged automatically. ' +
+                      'Fix locally: git fetch upstream && git merge upstream/main, resolve, push.'
+              });
+            }
