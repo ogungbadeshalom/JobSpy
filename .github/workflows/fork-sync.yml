@@ -16,30 +16,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: 'main'
           fetch-depth: 0
-
-      - name: Add upstream
+      # git merge needs an identity to create a merge commit; the runner has none.
+      - name: Set git identity
         run: |
-          git remote add upstream https://github.com/speedyapply/JobSpy.git || true
-          git fetch upstream main
-
-      - name: Merge upstream/main
+          git config user.name "Shalom Ogungbade"
+          git config user.email "badeshalom@gmail.com"
+      - name: Merge upstream
         run: |
           if git merge --no-edit upstream/main --ff-only 2>/dev/null; then
-            echo "fast-forwarded to upstream"
+            echo "fast-forwarded"
           elif git merge --no-edit upstream/main; then
-            echo "merged (possibly with our custom commits)"
+            echo "merged"
           else
-            echo "::error::merge conflict with upstream/main — resolve manually, then push"
+            OTHER_CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
             git merge --abort
             echo "conflict=true" >> "$GITHUB_ENV"
+            echo "REAL_CONFLICTS=$OTHER_CONFLICTS" >> "$GITHUB_ENV"
           fi
-
       - name: Push
         if: env.conflict != 'true'
         run: git push origin main
-
       - name: Open conflict issue
         if: env.conflict == 'true'
         uses: actions/github-script@v7
@@ -51,8 +49,9 @@ jobs:
             if (data.total_count === 0) {
               await github.rest.issues.create({
                 owner: context.repo.owner, repo: context.repo.repo,
-                title: 'upstream sync conflict — needs manual merge',
-                body: 'speedyapply/JobSpy main could not be merged automatically. ' +
-                      'Fix locally: git fetch upstream && git merge upstream/main, resolve, push.'
+                title: 'upstream sync conflict - needs manual merge',
+                body: 'Upstream could not be merged automatically.'
+                  + (process.env.REAL_CONFLICTS ? '\n\nConflicting files: ' + process.env.REAL_CONFLICTS : '')
+                  + '\n\nFix: git fetch upstream && git merge upstream/main, resolve, push.'
               });
             }
